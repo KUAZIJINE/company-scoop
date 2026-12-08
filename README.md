@@ -25,9 +25,19 @@ company-scoop/
 │  ├─ test-local.ps1           # 端到端：本地起 HTTP，装一个真包再卸载
 │  ├─ company-scoop.psm1       # 轻量 CLI 封装
 │  └─ _serve.ps1               # test-local 用的本地 HTTP 服务
+├─ bin/                        # 官方模板同款薄封装，转发给 $SCOOP_HOME/bin/*
+│  ├─ test.ps1                 # 跑 Pester（CI 用这个）
+│  ├─ checkver.ps1             # 查新版本
+│  ├─ checkhashes.ps1          # 校验 hash
+│  ├─ checkurls.ps1            # 校验 url 可达
+│  ├─ formatjson.ps1           # 格式化 manifest
+│  └─ missing-checkver.ps1     # 找出没有 checkver 的 manifest
 ├─ docs/software-catalog.md    # 软件目录（周会/新人看这个）
 ├─ skill/company-scoop/SKILL.md
-└─ .github/workflows/validate.yml
+├─ Scoop-Bucket.Tests.ps1      # 入口：dot-source 官方 bucket 测试套件
+├─ .gitattributes              # 强制 CRLF（官方 CI 会查）
+├─ .editorconfig
+└─ .github/workflows/ci.yml    # static（自写校验）+ test（官方 Pester）
 ```
 
 ## 三个示例包
@@ -324,6 +334,9 @@ manifest 本身**不用改**，除非安装包也从 GitHub 换到内网直链�
 | hash | 必须 `sha256:<64位十六进制>` |
 | url | 必须 http(s)，不能是本地路径 |
 | 安装包 | 不进 Git（`.gitignore` 已排除） |
+| 行尾 | 除 `*.yml`/`*.yaml` 外一律 CRLF（`.gitattributes` 强制，官方 CI 会查） |
+| 缩进 | 4 空格，不用 Tab；文件末尾留一个换行；不留行尾空格 |
+| 编码 | UTF-8 **无 BOM** |
 | 修改方式 | 一律走 PR，不直接 push main |
 
 > 为什么 url 必须是 http(s)：Scoop 的下载器不认 `file://`，实测报
@@ -361,10 +374,12 @@ manifest 本身**不用改**，除非安装包也从 GitHub 换到内网直链�
 | 脚本中文变乱码、语法报错 | PowerShell 5.1 读无 BOM UTF-8 | 脚本只写 ASCII 注释 |
 | manifest 首字节是 BOM | `Set-Content -Encoding UTF8` 会加 BOM | 用 `UTF8Encoding($false)` |
 | 校验器报 `missing fields: url, hash` | manifest 用了 `architecture` 结构 | 已修：校验器同时支持扁平与 architecture 两种写法 |
+| CI 里 `Invoke-Expression (Invoke-RestMethod -Uri "https://get.scoop.sh")` 秒失败 | GitHub Actions 以管理员身份运行，Scoop 官方安装脚本默认拒绝在管理员下安装 | 不要装 Scoop：直接 `actions/checkout` 拉 `ScoopInstaller/Scoop` 当 `SCOOP_HOME` |
+| 官方 CI 报 `file newlines are CRLF` | 仓库里文件是 LF | 加 `.gitattributes` 后 `git add --renormalize .` |
 
 ## 待补
 
-- [ ] 把仓库推到 `KUAZIJINE/company-scoop` 并跑一次 CI
+- [x] 把仓库推到 `KUAZIJINE/company-scoop` 并跑一次 CI
 - [ ] 迁到公司 Gitea 时填真实地址
 - [ ] 首批公司内部软件清单与负责人
 - [ ] 确认研发电脑能否访问公网（决定是否需要 Scoop 镜像）
