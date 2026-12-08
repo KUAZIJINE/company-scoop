@@ -185,9 +185,32 @@ scoop config url_proxy https://gh-proxy.com
 
 ### 第 3 步：真装一个包（需要能上 GitHub）
 
+**先看一个坑**：`7zip`、`git`、`localsend` 这三个包在官方 `main`/`extras`
+bucket 里都有同名 manifest。只要同名包**已经装过**，`scoop install company/xxx`
+只会提示 `already installed`，`scoop update company/xxx` 也会沿用当初安装时的
+bucket（存在 `apps/<app>/<ver>/scoop-install.json` 的 `bucket` 字段里），
+于是实际装的还是 `main` 的 manifest，测不到我们这套东西。
+
+所以分两种验证方式：
+
+**A. 只验下载 + hash（零副作用，推荐先跑）**
+
 ```powershell
-scoop install company/7zip
+scoop download company/7zip
 ```
+
+这条会明确打出 `Downloading '7zip' [64bit] from company bucket`，
+证明用的是我们 bucket 的 manifest，并校验 sha256。已装的软件不受影响。
+
+**B. 真装一次（需要先卸掉同名包）**
+
+```powershell
+scoop uninstall 7zip
+scoop install company/7zip
+scoop info company/7zip     # Source 应为 company
+```
+
+装完 `apps/7zip/<ver>/scoop-install.json` 里会是 `"bucket": "company"`。
 
 三个包都是公网 GitHub Release，能上网就能装。
 
@@ -374,6 +397,8 @@ manifest 本身**不用改**，除非安装包也从 GitHub 换到内网直链�
 | 脚本中文变乱码、语法报错 | PowerShell 5.1 读无 BOM UTF-8 | 脚本只写 ASCII 注释 |
 | manifest 首字节是 BOM | `Set-Content -Encoding UTF8` 会加 BOM | 用 `UTF8Encoding($false)` |
 | 校验器报 `missing fields: url, hash` | manifest 用了 `architecture` 结构 | 已修：校验器同时支持扁平与 architecture 两种写法 |
+| `scoop install company/7zip` 只提示 `already installed` | 同名包已从 `main` 装过，install 看到已装就直接退出 | 先 `scoop uninstall 7zip`，或只用 `scoop download company/7zip` 验下载 |
+| `scoop update company/7zip` 打出 `from 'main' bucket` | update 沿用 `scoop-install.json` 里记录的 `bucket`，不认命令行的 `company/` 前缀 | 同上：卸掉重装才会记成 `company` |
 | CI 里 `Invoke-Expression (Invoke-RestMethod -Uri "https://get.scoop.sh")` 秒失败 | GitHub Actions 以管理员身份运行，Scoop 官方安装脚本默认拒绝在管理员下安装 | 不要装 Scoop：直接 `actions/checkout` 拉 `ScoopInstaller/Scoop` 当 `SCOOP_HOME` |
 | 官方 CI 报 `file newlines are CRLF` | 仓库里文件是 LF | 加 `.gitattributes` 后 `git add --renormalize .` |
 
