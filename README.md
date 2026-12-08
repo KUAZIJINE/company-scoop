@@ -1,5 +1,7 @@
 # company-scoop
 
+[![CI](https://github.com/KUAZIJINE/company-scoop/actions/workflows/ci.yml/badge.svg)](https://github.com/KUAZIJINE/company-scoop/actions/workflows/ci.yml)
+
 公司研发内部使用的 Scoop 私有软件源（bucket）与配套脚本。
 
 目标：让"分享一个软件"从「翻聊天记录找安装包」变成「一条命令装好、一个 PR 更新」。
@@ -245,6 +247,12 @@ scoop bucket add company https://github.com/KUAZIJINE/company-scoop.git
 scoop install company/7zip
 ```
 
+> `scoop bucket add` 是**匿名 git clone**，仓库必须是 **public**，否则每台机器都要配
+> GitHub 凭据。私有仓库只能改用 `git clone` 手动放到 `$SCOOP\buckets\company`。
+>
+> 另外如果这台机器已经装过同名包（如 `main` 的 7zip），`scoop install company/7zip`
+> 只会提示 `already installed`，详见「第 3 步」里的说明。
+
 也可以手动只加 bucket，不装基础软件：
 
 ```powershell
@@ -405,6 +413,8 @@ manifest 本身**不用改**，除非安装包也从 GitHub 换到内网直链�
 ## 待补
 
 - [x] 把仓库推到 `KUAZIJINE/company-scoop` 并跑一次 CI
+- [x] 仓库设为 public（`scoop bucket add` 走匿名 clone）
+- [x] 三个示例包 `scoop download company/<name>` 通过（url + sha256）
 - [ ] 迁到公司 Gitea 时填真实地址
 - [ ] 首批公司内部软件清单与负责人
 - [ ] 确认研发电脑能否访问公网（决定是否需要 Scoop 镜像）
