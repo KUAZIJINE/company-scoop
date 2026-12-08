@@ -14,3 +14,13 @@ Thumbs.db
 
 # 个人配置
 *.local.json
+
+# Scoop checkver / 编辑器残留
+checkver-*.html
+page.html
+*.sublime-workspace
+*~
+._*
+
+# Pester
+TestResults.xml

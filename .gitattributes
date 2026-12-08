@@ -1,0 +1,3 @@
+# Scoop 只跑 Windows，工作区统一 CRLF。
+# 索引里仍以 LF 存储，检出时按 eol=crlf 还原。
+* text=auto eol=crlf
