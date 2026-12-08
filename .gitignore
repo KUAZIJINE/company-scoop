@@ -1,0 +1,16 @@
+# 安装包不进仓库
+*.zip
+*.7z
+*.msi
+*.exe
+*.tar.gz
+artifacts/
+
+# 本地临时
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# 个人配置
+*.local.json
