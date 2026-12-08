@@ -22,6 +22,11 @@
 .PARAMETER BucketName
     Local bucket alias. Default: company.
 
+.PARAMETER UrlProxy
+    Value to write into scoop's url_proxy config. Needed because some Scoop
+    distributions treat 'none' as a literal prefix instead of 'off'.
+    Example: https://gh-proxy.com
+
 .PARAMETER ScoopInstallUrl
     Optional internal Scoop installer URL. Defaults to https://get.scoop.sh
 
@@ -42,6 +47,7 @@ param(
     [string]$Repo = "company-scoop",
     [string]$GiteaBase = "https://gitea.example.local",
     [string]$BucketName = "company",
+    [string]$UrlProxy = "https://gh-proxy.com",
     [string]$ScoopInstallUrl = "",
     [string[]]$BaseApps = @("git", "7zip"),
     [switch]$SkipBaseApps
@@ -98,6 +104,29 @@ else {
     scoop install git
 }
 
+# ---------- 2b. url_proxy ----------
+Write-Step "Check scoop url_proxy"
+$currentProxy = ""
+try {
+    $currentProxy = (scoop config url_proxy 2>$null | Out-String).Trim()
+}
+catch {
+    $currentProxy = ""
+}
+
+if ($currentProxy -eq "none" -or $currentProxy -eq "'none'") {
+    Write-Host "    url_proxy is 'none', which some Scoop builds treat as a literal prefix" -ForegroundColor Yellow
+    Write-Host "    (it produces URLs like none/https://..., breaking every download and bucket add)" -ForegroundColor Yellow
+    Write-Ok "scoop config url_proxy $UrlProxy"
+    scoop config url_proxy $UrlProxy
+}
+elseif ($currentProxy -match "is not set") {
+    Write-Ok "url_proxy not set, Scoop uses its built-in default"
+}
+else {
+    Write-Ok "url_proxy = $currentProxy"
+}
+
 # ---------- 3. bucket ----------
 Write-Step "Add bucket: $BucketName -> $bucketUrl"
 $bucketNames = @()
@@ -116,7 +145,36 @@ if ($bucketNames -contains $BucketName) {
 }
 else {
     Write-Ok "scoop bucket add $BucketName $bucketUrl"
-    scoop bucket add $BucketName $bucketUrl
+    $addOk = $true
+    try {
+        scoop bucket add $BucketName $bucketUrl
+        if ($LASTEXITCODE -ne 0) { $addOk = $false }
+    }
+    catch {
+        $addOk = $false
+    }
+
+    if (-not $addOk) {
+        # scoop bucket add runs the URL through the url_proxy helper, which some
+        # builds mangle. Cloning by hand and pointing scoop at the directory is
+        # equivalent: any folder under $SCOOP\buckets is picked up as a bucket.
+        Write-Host "    bucket add failed, falling back to a plain git clone" -ForegroundColor Yellow
+        $bucketDir = Join-Path (Join-Path $env:SCOOP "buckets") $BucketName
+        if (Test-Path $bucketDir) {
+            Remove-Item $bucketDir -Recurse -Force
+        }
+        # git writes progress to stderr; with $ErrorActionPreference=Stop a
+        # redirected native command would turn that into a terminating error.
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        git clone --depth 1 $bucketUrl $bucketDir
+        $cloneExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($cloneExit -ne 0) {
+            throw "git clone failed too. Check network access to $bucketUrl"
+        }
+        Write-Ok "cloned into $bucketDir"
+    }
 }
 
 # ---------- 4. base apps ----------

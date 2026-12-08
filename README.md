@@ -21,6 +21,7 @@ company-scoop/
 │  ├─ publish.ps1              # 发布软件（可自动上传 Release）
 │  ├─ validate-manifests.ps1   # 静态校验（支持 architecture 结构）
 │  ├─ smoke.ps1                # 冒烟：不需要网络，验证 bucket 能被 Scoop 识别
+│  ├─ test-bucket-fallback.ps1 # 复现 url_proxy=none 的坑，验证 clone 兜底
 │  ├─ test-local.ps1           # 端到端：本地起 HTTP，装一个真包再卸载
 │  ├─ company-scoop.psm1       # 轻量 CLI 封装
 │  └─ _serve.ps1               # test-local 用的本地 HTTP 服务
@@ -89,8 +90,24 @@ All 3 manifest(s) passed
 > 脚本会自动检测这个补丁：检测到就改为**预热 Scoop 缓存**，继续验证
 > hash 校验、解压、链接这几步。输出会提示 "Partial pass"。
 >
-> 你的 `config.json` 里已经是 `"url_proxy": "none"`，理论上不受影响；
-> 换机器时若报这个错，执行 `scoop config URL_PROXY none`。
+> **不要把 `url_proxy` 设成 `none`。** 这个 fork 里 `none` 不是"关闭"开关，
+> 它会被当成代理前缀拼到 URL 前面，变成 `none/https://...`，
+> 结果是**所有下载和 `bucket add` 全部失败**（`protocol 'none/https' is not supported`）。
+>
+> 正确做法二选一：
+> ```powershell
+> scoop config url_proxy https://gh-proxy.com   # 用一个真实可用的代理前缀
+> scoop config rm url_proxy                      # 删掉，回落到内置默认值
+> ```
+
+想单独复现这个坑、确认兜底真的有效：
+
+```powershell
+.\scripts\test-bucket-fallback.ps1
+```
+
+它先用当前 `url_proxy` 跑一次 `scoop bucket add`（预期失败），再用 `git clone` 兜底，
+最后确认 `scoop bucket list` 认得出、`company/7zip` 能解析。同样不联网、不碰你的 `D:\Scoop`。
 
 ### 第 3 步：真装一个包（需要能上 GitHub）
 
@@ -135,6 +152,23 @@ scoop install company/7zip
 
 ```powershell
 .\scripts\bootstrap.ps1 -Owner KUAZIJINE -Repo company-scoop -SkipBaseApps
+```
+
+**如果 `scoop bucket add` 报 `protocol 'none/https' is not supported`：**
+`bootstrap.ps1` 会先把 `url_proxy` 从 `none` 改成 `-UrlProxy` 指定的值
+（默认 `https://gh-proxy.com`）；仍然失败时会自动退化成手动 `git clone`
+到 `$SCOOP\buckets\company`，效果等价。
+
+手工处理的话，二选一：
+
+```powershell
+# 方式一：把 url_proxy 改成真实可用的前缀
+scoop config url_proxy https://gh-proxy.com
+scoop bucket add company https://github.com/KUAZIJINE/company-scoop.git
+
+# 方式二：绕过 scoop，直接 clone（Scoop 会把它当成本地 bucket）
+git clone https://github.com/KUAZIJINE/company-scoop.git "$env:SCOOP\buckets\company"
+scoop bucket list    # 应能看到 company
 ```
 
 ## 三、publish.ps1 是上传还是只要 URL
@@ -250,7 +284,8 @@ manifest 本身**不用改**，除非安装包也从 GitHub 换到内网直链�
 |---|---|---|
 | `is not a valid Git URL` | `scoop bucket add` 只接受 git URL 或已存在的目录 | 测试时直接把目录放到 `$SCOOP\buckets\<name>\` |
 | `URL file:///... is not valid` | Scoop 下载器不支持 file 协议 | 本地测试也要起 HTTP 服务 |
-| `URL http://127.0.0.1/... is not valid` | 中文镜像版 Scoop 的 `Url_Proxy` 补丁改写非公网 URL | `scoop config URL_PROXY none`，或按 `test-local.ps1` 的方式预热缓存 |
+| `URL http://127.0.0.1/... is not valid` | 中文镜像版 Scoop 的 `Url_Proxy` 补丁改写非公网 URL | 按 `test-local.ps1` 的方式预热缓存 |
+| `protocol 'none/https' is not supported` | `url_proxy` 被设成了 `none`，`none` 不是关闭开关而是前缀 | `scoop config url_proxy https://gh-proxy.com` 或 `scoop config rm url_proxy` |
 | `OpenSubKey ... registry access is not allowed` | 受限 shell 不能写 HKCU，Scoop 加 PATH 时失败 | 普通 PowerShell 里跑；不影响包本身 |
 | `No credentials are available in the security package` | 系统代理/WPAD 拦截了 localhost | 设 `$env:NO_PROXY="127.0.0.1,localhost"` |
 | 脚本中文变乱码、语法报错 | PowerShell 5.1 读无 BOM UTF-8 | 脚本只写 ASCII 注释 |
