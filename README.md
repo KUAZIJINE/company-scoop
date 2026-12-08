@@ -82,23 +82,16 @@ All 3 manifest(s) passed
 它会：生成一个 `hello` 包 → 用本地 HTTP 服务提供下载 → 安装 → 执行 shim → 卸载。
 同样使用临时 SCOOP 目录，**不会影响你已装的软件**。
 
-> **这台机器的 Scoop 装了 Url_Proxy 补丁。**
-> `core.ps1` 里的 `Url_Proxy` 会把所有非公网 URL 改写成
-> `https://scoop.201704.xyz/<原url>`，所以 `http://127.0.0.1` 的下载会被改写、
+> **这台机器的 Scoop 是中文镜像 fork，不是官方版。**
+> `scoop_repo` 指向 `gitee.com/scoop-installer/Scoop`，`master` 分支在
+> `lib/core.ps1` 里加了一个 `Url_Proxy`：非中国 IP 的下载 URL 会被改写成
+> `https://scoop.201704.xyz/<原url>`。所以 `http://127.0.0.1` 的下载会失败、
 > 报 `URL ... is not valid`。
 >
 > 脚本会自动检测这个补丁：检测到就改为**预热 Scoop 缓存**，继续验证
 > hash 校验、解压、链接这几步。输出会提示 "Partial pass"。
 >
-> **不要把 `url_proxy` 设成 `none`。** 这个 fork 里 `none` 不是"关闭"开关，
-> 它会被当成代理前缀拼到 URL 前面，变成 `none/https://...`，
-> 结果是**所有下载和 `bucket add` 全部失败**（`protocol 'none/https' is not supported`）。
->
-> 正确做法二选一：
-> ```powershell
-> scoop config url_proxy https://gh-proxy.com   # 用一个真实可用的代理前缀
-> scoop config rm url_proxy                      # 删掉，回落到内置默认值
-> ```
+> 想彻底去掉这个代理，见下一节「去掉镜像 fork 的 Url_Proxy」。
 
 想单独复现这个坑、确认兜底真的有效：
 
@@ -108,6 +101,77 @@ All 3 manifest(s) passed
 
 它先用当前 `url_proxy` 跑一次 `scoop bucket add`（预期失败），再用 `git clone` 兜底，
 最后确认 `scoop bucket list` 认得出、`company/7zip` 能解析。同样不联网、不碰你的 `D:\Scoop`。
+
+## 去掉镜像 fork 的 Url_Proxy
+
+### 这个代理是哪来的
+
+不是官方 Scoop 自带的。官方 Scoop（`github.com/ScoopInstaller/Scoop`）**完全没有**
+`Url_Proxy` 这个函数，下载就是直连 manifest 里的 `url`。
+
+你这台机器装的是中文镜像 fork：`gitee.com/scoop-installer/Scoop`（README 里 `iwr scoop.201704.xyz | iex` 那条安装命令就是它的入口）。
+这个 fork 只做一件事——把 GitHub 上的资源改道到国内可访问的地址：
+
+| 分支 | 内容 |
+|---|---|
+| `master` | 代理分流，按 IP 判断走不走 `scoop.201704.xyz` |
+| `develop` | 同上 |
+| `archive` | **原版，无任何修改**（就是官方 Scoop 的拷贝） |
+
+具体改动只有 5 个文件（`git diff master origin/archive` 可查）：
+
+- `lib/core.ps1`：新增 `Url_Proxy` / `uProxy`（`none` 被当前缀的坑就在这里）
+- `lib/buckets.ps1:149`：`$repo = Url_Proxy($repo)`，所以 `bucket add` 也被改写
+- `lib/download.ps1:91`、`:405`：下载 URL 被改写
+- `libexec/scoop-update.ps1`：默认 repo 改指 gitee
+- `bin/install.ps1`：安装入口改指 `scoop.201704.xyz`
+
+### 三种去掉的办法
+
+**A. 只切到 `archive` 分支（推荐，最省事，可随时切回）**
+
+`archive` 是 fork 仓库里的原版分支，切过去等于用官方代码，但不用改 `scoop_repo`：
+
+```powershell
+scoop config scoop_branch archive
+scoop update
+
+# 验证：应该没有任何输出（说明 Url_Proxy 已经不存在了）
+Select-String -Path "$env:SCOOP\apps\scoop\current\lib\core.ps1" -Pattern "function Url_Proxy"
+```
+
+切回镜像版：`scoop config scoop_branch master; scoop update`。
+
+注意 `archive` 的 HEAD 是 `d91d3e71`（v0.6.0，2026-10-01），`master` 是 `5a65335e`（2026-11-29）。
+代码差异只有上面那 5 个文件的代理部分，功能上等价。
+
+**B. 完全换回官方源**
+
+```powershell
+scoop config rm SCOOP_REPO
+scoop config rm scoop_branch
+scoop update
+```
+
+`scoop-update.ps1:43-47` 在 `SCOOP_REPO` 为空时会回落到 gitee 默认值，所以必须**两个都删**，
+删完再 `scoop update` 会重新 clone 官方 `github.com/ScoopInstaller/Scoop`。
+国内直连 GitHub 不稳时这一步可能失败，失败就退回方案 A。
+
+**C. 保留 fork，只把 url_proxy 设成可用值**
+
+```powershell
+scoop config url_proxy https://gh-proxy.com
+```
+
+代理还在，只是换了个能用的前缀。**不要把 `url_proxy` 设成 `none`**——
+这个 fork 里 `none` 不是开关，是前缀，会拼出 `none/https://...`。
+
+### 切完之后注意
+
+- 已装的 app 不受影响，只是后续下载不再走代理；国内拉 GitHub 可能变慢或失败。
+- `bootstrap.ps1 -ScoopBranch archive` 会自动做方案 A；不传就只检测并提示。
+- 你机器上还装了 `abgox.scoop-install`，它靠 `abgox-scoop-install-url-replace-*`
+  两个 config 做 URL 替换，和 Scoop 本身的 `Url_Proxy` 是两套独立机制，互不影响。
 
 ### 第 3 步：真装一个包（需要能上 GitHub）
 
@@ -154,21 +218,25 @@ scoop install company/7zip
 .\scripts\bootstrap.ps1 -Owner KUAZIJINE -Repo company-scoop -SkipBaseApps
 ```
 
-**如果 `scoop bucket add` 报 `protocol 'none/https' is not supported`：**
-`bootstrap.ps1` 会先把 `url_proxy` 从 `none` 改成 `-UrlProxy` 指定的值
-（默认 `https://gh-proxy.com`）；仍然失败时会自动退化成手动 `git clone`
-到 `$SCOOP\buckets\company`，效果等价。
+`bootstrap.ps1` 在这台机器上会做三件事，任一环节出问题都能兜住：
+
+1. 检测 Scoop 是不是镜像 fork（看 `lib/core.ps1` 里有没有 `function Url_Proxy`）；
+2. 如果是 fork，且 `url_proxy` 是 `none`，自动改成 `-UrlProxy`（默认 `https://gh-proxy.com`）；
+3. `scoop bucket add` 失败时退化成 `git clone` 到 `$SCOOP\buckets\company`。
+
+想直接绕开 fork 的代理，加 `-ScoopBranch archive`（见上一节方案 A）。
 
 手工处理的话，二选一：
 
 ```powershell
-# 方式一：把 url_proxy 改成真实可用的前缀
-scoop config url_proxy https://gh-proxy.com
-scoop bucket add company https://github.com/KUAZIJINE/company-scoop.git
-
-# 方式二：绕过 scoop，直接 clone（Scoop 会把它当成本地 bucket）
+# 方式一：绕过 scoop，直接 clone（Scoop 会把它当成本地 bucket）
 git clone https://github.com/KUAZIJINE/company-scoop.git "$env:SCOOP\buckets\company"
 scoop bucket list    # 应能看到 company
+
+# 方式二：先把 Scoop 切到 archive 分支，再用 scoop bucket add
+scoop config scoop_branch archive
+scoop update
+scoop bucket add company https://github.com/KUAZIJINE/company-scoop.git
 ```
 
 ## 三、publish.ps1 是上传还是只要 URL
@@ -285,7 +353,9 @@ manifest 本身**不用改**，除非安装包也从 GitHub 换到内网直链�
 | `is not a valid Git URL` | `scoop bucket add` 只接受 git URL 或已存在的目录 | 测试时直接把目录放到 `$SCOOP\buckets\<name>\` |
 | `URL file:///... is not valid` | Scoop 下载器不支持 file 协议 | 本地测试也要起 HTTP 服务 |
 | `URL http://127.0.0.1/... is not valid` | 中文镜像版 Scoop 的 `Url_Proxy` 补丁改写非公网 URL | 按 `test-local.ps1` 的方式预热缓存 |
-| `protocol 'none/https' is not supported` | `url_proxy` 被设成了 `none`，`none` 不是关闭开关而是前缀 | `scoop config url_proxy https://gh-proxy.com` 或 `scoop config rm url_proxy` |
+| `protocol 'none/https' is not supported` | 镜像 fork 的 `url_proxy` 被设成 `none`，`none` 是前缀不是开关 | `scoop config url_proxy https://gh-proxy.com`，或切 `archive` 分支彻底去掉 |
+| `Failed to query 'https://scoop.201704.xyz/'` | `url_proxy` 已删，fork 回落到内置默认代理并弹浏览器认证 | 切 `archive` 分支，或设成 `https://gh-proxy.com` |
+| `Invalid username or token` on `gh-proxy.com/https://...` | 代理域名不是 git 服务，`bucket add` 不该走它 | 用 `git clone` 直接加 bucket，不要 `scoop bucket add` |
 | `OpenSubKey ... registry access is not allowed` | 受限 shell 不能写 HKCU，Scoop 加 PATH 时失败 | 普通 PowerShell 里跑；不影响包本身 |
 | `No credentials are available in the security package` | 系统代理/WPAD 拦截了 localhost | 设 `$env:NO_PROXY="127.0.0.1,localhost"` |
 | 脚本中文变乱码、语法报错 | PowerShell 5.1 读无 BOM UTF-8 | 脚本只写 ASCII 注释 |

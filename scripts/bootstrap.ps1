@@ -23,9 +23,15 @@
     Local bucket alias. Default: company.
 
 .PARAMETER UrlProxy
-    Value to write into scoop's url_proxy config. Needed because some Scoop
-    distributions treat 'none' as a literal prefix instead of 'off'.
-    Example: https://gh-proxy.com
+    Value to write into scoop's url_proxy config when a forked Scoop is found.
+    Some forks treat 'none' as a literal URL prefix instead of 'off'.
+    Default: https://gh-proxy.com
+
+.PARAMETER ScoopBranch
+    Optional. When the installed Scoop is the Chinese mirror fork, switch it
+    to this branch before anything else. 'archive' is the fork's unmodified
+    copy of upstream Scoop and has no Url_Proxy at all.
+    Example: -ScoopBranch archive
 
 .PARAMETER ScoopInstallUrl
     Optional internal Scoop installer URL. Defaults to https://get.scoop.sh
@@ -48,6 +54,7 @@ param(
     [string]$GiteaBase = "https://gitea.example.local",
     [string]$BucketName = "company",
     [string]$UrlProxy = "https://gh-proxy.com",
+    [string]$ScoopBranch = "",
     [string]$ScoopInstallUrl = "",
     [string[]]$BaseApps = @("git", "7zip"),
     [switch]$SkipBaseApps
@@ -104,27 +111,64 @@ else {
     scoop install git
 }
 
-# ---------- 2b. url_proxy ----------
-Write-Step "Check scoop url_proxy"
-$currentProxy = ""
+# ---------- 2b. forked Scoop / url_proxy ----------
+# The Chinese mirror fork (scoop_repo = gitee.com/scoop-installer/Scoop) adds a
+# Url_Proxy helper to lib/core.ps1 that rewrites every download URL. Upstream
+# Scoop has no such function. Detect it by looking at the installed files.
+Write-Step "Check for a forked Scoop"
+# "scoop prefix scoop" is the reliable way to find the install dir; Get-Command
+# scoop points at the shim under $SCOOP\shims.
+$scoopCore = ""
 try {
-    $currentProxy = (scoop config url_proxy 2>$null | Out-String).Trim()
+    $scoopHome = (scoop prefix scoop 2>$null | Out-String).Trim()
+    if ($scoopHome) { $scoopCore = Join-Path $scoopHome "lib\core.ps1" }
 }
 catch {
-    $currentProxy = ""
+    $scoopCore = ""
 }
 
-if ($currentProxy -eq "none" -or $currentProxy -eq "'none'") {
-    Write-Host "    url_proxy is 'none', which some Scoop builds treat as a literal prefix" -ForegroundColor Yellow
-    Write-Host "    (it produces URLs like none/https://..., breaking every download and bucket add)" -ForegroundColor Yellow
-    Write-Ok "scoop config url_proxy $UrlProxy"
-    scoop config url_proxy $UrlProxy
+$isFork = $false
+if ($scoopCore -and (Test-Path $scoopCore)) {
+    $isFork = ((Get-Content $scoopCore -Raw) -match "function Url_Proxy")
 }
-elseif ($currentProxy -match "is not set") {
-    Write-Ok "url_proxy not set, Scoop uses its built-in default"
+
+if (-not $isFork) {
+    Write-Ok "upstream Scoop, no Url_Proxy patch"
 }
 else {
-    Write-Ok "url_proxy = $currentProxy"
+    Write-Host "    this Scoop is the Chinese mirror fork (it has Url_Proxy in lib/core.ps1)" -ForegroundColor Yellow
+    Write-Host "    that helper rewrites download URLs and breaks localhost / bucket add" -ForegroundColor Yellow
+
+    if ($ScoopBranch) {
+        Write-Ok "switching Scoop to branch $ScoopBranch (the fork's unmodified copy of upstream)"
+        scoop config scoop_branch $ScoopBranch
+        scoop update
+        $isFork = ((Get-Content $scoopCore -Raw) -match "function Url_Proxy")
+        if (-not $isFork) { Write-Ok "Url_Proxy is gone after the branch switch" }
+    }
+
+    if ($isFork) {
+        $currentProxy = ""
+        try {
+            $currentProxy = (scoop config url_proxy 2>$null | Out-String).Trim()
+        }
+        catch {
+            $currentProxy = ""
+        }
+
+        if ($currentProxy -eq "none" -or $currentProxy -eq "'none'") {
+            Write-Host "    url_proxy is 'none', which this fork treats as a literal prefix" -ForegroundColor Yellow
+            Write-Host "    (it produces URLs like none/https://..., breaking every download and bucket add)" -ForegroundColor Yellow
+            Write-Ok "scoop config url_proxy $UrlProxy"
+            scoop config url_proxy $UrlProxy
+        }
+        elseif ($currentProxy -match "is not set") {
+            Write-Ok "url_proxy not set, the fork falls back to its built-in default"
+        }
+        else {
+            Write-Ok "url_proxy = $currentProxy"
+        }
+    }
 }
 
 # ---------- 3. bucket ----------
